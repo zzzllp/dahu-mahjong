@@ -6,21 +6,46 @@ import {
 } from './yoloPostprocess';
 
 export const DEFAULT_ONNX_MODEL_URL = './models/mahjong-yolo.onnx';
+export const DEFAULT_ONNX_LABELS_URL = './models/labels.json';
 
 type OrtModule = typeof import('onnxruntime-web');
 
 let cachedOrt: OrtModule | null = null;
 let cachedSessionKey: string | null = null;
 let cachedSession: import('onnxruntime-web').InferenceSession | null = null;
+let cachedDefaultLabels: string[] | null | undefined;
 
 async function getOrt(): Promise<OrtModule> {
   if (!cachedOrt) {
     cachedOrt = await import('onnxruntime-web');
-    // Force single-threaded WASM so mobile browsers without COOP/COEP headers still run cleanly
+    // Force single-threaded WASM and self-hosted wasmPaths so mobile browsers work offline
     cachedOrt.env.wasm.numThreads = 1;
     cachedOrt.env.wasm.proxy = false;
+    cachedOrt.env.wasm.wasmPaths = new URL('./ort/', window.location.href).href;
   }
   return cachedOrt;
+}
+
+async function loadDefaultLabels(): Promise<string[] | undefined> {
+  if (cachedDefaultLabels !== undefined) {
+    return cachedDefaultLabels ?? undefined;
+  }
+  try {
+    const res = await fetch(DEFAULT_ONNX_LABELS_URL);
+    if (!res.ok) {
+      cachedDefaultLabels = null;
+      return undefined;
+    }
+    const parsed = (await res.json()) as unknown;
+    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+      cachedDefaultLabels = parsed;
+      return parsed;
+    }
+  } catch {
+    // Fall back to configured schema order if labels.json is absent
+  }
+  cachedDefaultLabels = null;
+  return undefined;
 }
 
 export async function checkDefaultModelAvailable(
@@ -135,10 +160,14 @@ export async function recognizeWithOnnx(
 }> {
   const t0 = performance.now();
   const ort = await getOrt();
-  const session = await getSession(
-    options.modelSource ?? DEFAULT_ONNX_MODEL_URL,
-    options.modelCacheKey ?? DEFAULT_ONNX_MODEL_URL
-  );
+  const isDefaultModel = !options.modelSource;
+  const [session, customLabels] = await Promise.all([
+    getSession(
+      options.modelSource ?? DEFAULT_ONNX_MODEL_URL,
+      options.modelCacheKey ?? DEFAULT_ONNX_MODEL_URL
+    ),
+    isDefaultModel ? loadDefaultLabels() : Promise.resolve(undefined),
+  ]);
 
   const img = await loadImageElement(imageBlob);
   const inputSize = 640;
@@ -157,6 +186,7 @@ export async function recognizeWithOnnx(
     confThreshold: options.confThreshold,
     iouThreshold: options.iouThreshold,
     schema: options.schema,
+    customLabels,
   });
 
   return {

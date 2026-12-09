@@ -18,6 +18,7 @@ dist/
 build/
 .vite/
 *.pt
+public/models/
 
 # Secrets & credentials
 .env

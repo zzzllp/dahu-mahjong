@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dahu-mahjong-v3';
+const CACHE_NAME = 'dahu-mahjong-v4';
 const CORE_ASSETS = ['./manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -48,14 +48,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable hashed assets and ONNX models
+  // Cache-first for immutable hashed assets, ONNX models, and self-hosted ORT WASM files
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((response) => {
         if (
           response.ok &&
-          (url.pathname.includes('/assets/') || url.pathname.includes('/models/'))
+          (url.pathname.includes('/assets/') ||
+            url.pathname.includes('/models/') ||
+            url.pathname.includes('/ort/'))
         ) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));

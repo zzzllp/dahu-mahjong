@@ -109,6 +109,7 @@ export interface PostprocessOptions {
   confThreshold?: number;
   iouThreshold?: number;
   schema?: LabelSchema;
+  customLabels?: readonly string[];
 }
 
 /**
@@ -131,7 +132,8 @@ export function postprocessYoloOutput(
   const d1 = dims[1];
   const d2 = dims[2];
   // Ultralytics default is [1, 4+C, 8400]; transposed export is [1, 8400, 4+C]
-  const isKnownChannels = (n: number) => n === 38 || n === 42;
+  const customCh = options.customLabels?.length ? 4 + options.customLabels.length : -1;
+  const isKnownChannels = (n: number) => n === 38 || n === 42 || n === customCh;
   const channelsFirst = isKnownChannels(d1)
     ? true
     : isKnownChannels(d2)
@@ -144,7 +146,10 @@ export function postprocessYoloOutput(
     throw new Error(`异常通道数: ${numChannels}`);
   }
 
-  const labels = getLabelsForSchema(numClasses, options.schema);
+  const labels =
+    options.customLabels && options.customLabels.length > 0
+      ? options.customLabels
+      : getLabelsForSchema(numClasses, options.schema);
   const readVal = (ch: number, idx: number) =>
     channelsFirst ? data[ch * numAnchors + idx] : data[idx * numChannels + ch];
 

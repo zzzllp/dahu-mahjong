@@ -42,4 +42,22 @@ describe('YOLO ONNX 后处理与日麻字牌映射', () => {
 
     expect(boxes.map((b) => b.tile)).toEqual(['1m', 'C']);
   });
+
+  it('优先使用随模型导出的 customLabels 精确标签表', () => {
+    const customLabels = ['7z', '1m'];
+    const numAnchors = 2;
+    const data = new Float32Array((4 + customLabels.length) * numAnchors);
+    data[0 * numAnchors + 0] = 100;
+    data[1 * numAnchors + 0] = 320;
+    data[2 * numAnchors + 0] = 50;
+    data[3 * numAnchors + 0] = 80;
+    data[(4 + 0) * numAnchors + 0] = 0.91;
+
+    const meta = computeLetterboxMeta(640, 640, 640);
+    const boxes = postprocessYoloOutput(data, [1, 4 + customLabels.length, numAnchors], meta, {
+      confThreshold: 0.5,
+      customLabels,
+    });
+    expect(boxes.map((b) => b.tile)).toEqual(['C']);
+  });
 });
