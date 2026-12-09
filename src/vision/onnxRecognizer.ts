@@ -1,6 +1,10 @@
 import {
+  buildOverlapCrops,
   computeLetterboxMeta,
+  filterSeamBoxes,
+  mergeTileDetections,
   postprocessYoloOutput,
+  type CropRegion,
   type DetectionBox,
   type LabelSchema,
 } from './yoloPostprocess';
@@ -110,11 +114,10 @@ function loadImageElement(file: Blob): Promise<HTMLImageElement> {
 
 function preprocessToTensorData(
   img: HTMLImageElement,
+  crop: CropRegion,
   inputSize = 640
-): { tensorData: Float32Array; origWidth: number; origHeight: number } {
-  const origWidth = img.naturalWidth || img.width;
-  const origHeight = img.naturalHeight || img.height;
-  const meta = computeLetterboxMeta(origWidth, origHeight, inputSize);
+): Float32Array {
+  const meta = computeLetterboxMeta(crop.width, crop.height, inputSize);
 
   const canvas = document.createElement('canvas');
   canvas.width = inputSize;
@@ -124,9 +127,19 @@ function preprocessToTensorData(
 
   ctx.fillStyle = '#727272';
   ctx.fillRect(0, 0, inputSize, inputSize);
-  const drawW = origWidth * meta.scale;
-  const drawH = origHeight * meta.scale;
-  ctx.drawImage(img, meta.padX, meta.padY, drawW, drawH);
+  const drawW = crop.width * meta.scale;
+  const drawH = crop.height * meta.scale;
+  ctx.drawImage(
+    img,
+    crop.x,
+    crop.y,
+    crop.width,
+    crop.height,
+    meta.padX,
+    meta.padY,
+    drawW,
+    drawH
+  );
 
   const { data } = ctx.getImageData(0, 0, inputSize, inputSize);
   const planeSize = inputSize * inputSize;
@@ -138,7 +151,7 @@ function preprocessToTensorData(
     floatData[planeSize * 2 + i] = data[p + 2] / 255;
   }
 
-  return { tensorData: floatData, origWidth, origHeight };
+  return floatData;
 }
 
 export interface OnnxRecognizeOptions {
@@ -170,24 +183,44 @@ export async function recognizeWithOnnx(
   ]);
 
   const img = await loadImageElement(imageBlob);
+  const origWidth = img.naturalWidth || img.width;
+  const origHeight = img.naturalHeight || img.height;
   const inputSize = 640;
-  const { tensorData, origWidth, origHeight } = preprocessToTensorData(img, inputSize);
   const inputName = session.inputNames[0] ?? 'images';
-  const tensor = new ort.Tensor('float32', tensorData, [1, 3, inputSize, inputSize]);
-
-  const outputs = await session.run({ [inputName]: tensor });
   const outputName = session.outputNames[0];
-  const outputTensor = outputs[outputName];
-  const rawData = outputTensor.data as Float32Array;
-  const dims = outputTensor.dims as number[];
+  const iouThreshold = options.iouThreshold ?? 0.45;
 
-  const meta = computeLetterboxMeta(origWidth, origHeight, inputSize);
-  const boxes = postprocessYoloOutput(rawData, dims, meta, {
-    confThreshold: options.confThreshold,
-    iouThreshold: options.iouThreshold,
-    schema: options.schema,
-    customLabels,
-  });
+  const crops = buildOverlapCrops(origWidth, origHeight);
+  const allBoxes: DetectionBox[] = [];
+
+  for (const crop of crops) {
+    const tensorData = preprocessToTensorData(img, crop, inputSize);
+    const tensor = new ort.Tensor('float32', tensorData, [1, 3, inputSize, inputSize]);
+    const outputs = await session.run({ [inputName]: tensor });
+    const outputTensor = outputs[outputName];
+    const rawData = outputTensor.data as Float32Array;
+    const dims = outputTensor.dims as number[];
+
+    const meta = computeLetterboxMeta(crop.width, crop.height, inputSize);
+    const cropBoxes = postprocessYoloOutput(rawData, dims, meta, {
+      confThreshold: options.confThreshold,
+      iouThreshold,
+      schema: options.schema,
+      customLabels,
+    });
+    const cleanBoxes = filterSeamBoxes(cropBoxes, crop);
+    for (const box of cleanBoxes) {
+      allBoxes.push({
+        ...box,
+        x1: box.x1 + crop.x,
+        y1: box.y1 + crop.y,
+        x2: box.x2 + crop.x,
+        y2: box.y2 + crop.y,
+      });
+    }
+  }
+
+  const boxes = mergeTileDetections(allBoxes, iouThreshold);
 
   return {
     boxes,

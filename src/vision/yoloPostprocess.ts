@@ -93,16 +93,163 @@ export function computeLetterboxMeta(
   };
 }
 
-function iou(a: DetectionBox, b: DetectionBox): number {
+function boxMetrics(a: DetectionBox, b: DetectionBox): {
+  iou: number;
+  containment: number;
+} {
   const xx1 = Math.max(a.x1, b.x1);
   const yy1 = Math.max(a.y1, b.y1);
   const xx2 = Math.min(a.x2, b.x2);
   const yy2 = Math.min(a.y2, b.y2);
   const inter = Math.max(0, xx2 - xx1) * Math.max(0, yy2 - yy1);
-  if (inter <= 0) return 0;
+  if (inter <= 0) return { iou: 0, containment: 0 };
   const areaA = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1);
   const areaB = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
-  return inter / (areaA + areaB - inter);
+  const minArea = Math.min(areaA, areaB);
+  return {
+    iou: inter / (areaA + areaB - inter),
+    containment: minArea > 0 ? inter / minArea : 0,
+  };
+}
+
+export interface CropRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hasLeftSeam: boolean;
+  hasRightSeam: boolean;
+  hasTopSeam: boolean;
+  hasBottomSeam: boolean;
+}
+
+/**
+ * Generate full-image plus overlapping high-resolution crops so narrow tiles
+ * in a full-width hand still have high pixel resolution without losing cut tiles.
+ */
+export function buildOverlapCrops(origWidth: number, origHeight: number): CropRegion[] {
+  const crops: CropRegion[] = [
+    {
+      x: 0,
+      y: 0,
+      width: origWidth,
+      height: origHeight,
+      hasLeftSeam: false,
+      hasRightSeam: false,
+      hasTopSeam: false,
+      hasBottomSeam: false,
+    },
+  ];
+
+  if (origWidth >= origHeight * 2.1) {
+    const slices: Array<[number, number, boolean, boolean]> = [
+      [0, 0.44, false, true],
+      [0.28, 0.72, true, true],
+      [0.56, 1.0, true, false],
+    ];
+    for (const [s, e, hasLeftSeam, hasRightSeam] of slices) {
+      const x = Math.round(origWidth * s);
+      const x2 = Math.round(origWidth * e);
+      crops.push({
+        x,
+        y: 0,
+        width: x2 - x,
+        height: origHeight,
+        hasLeftSeam,
+        hasRightSeam,
+        hasTopSeam: false,
+        hasBottomSeam: false,
+      });
+    }
+  } else if (origWidth >= origHeight * 1.15) {
+    const slices: Array<[number, number, boolean, boolean]> = [
+      [0, 0.6, false, true],
+      [0.4, 1.0, true, false],
+    ];
+    for (const [s, e, hasLeftSeam, hasRightSeam] of slices) {
+      const x = Math.round(origWidth * s);
+      const x2 = Math.round(origWidth * e);
+      crops.push({
+        x,
+        y: 0,
+        width: x2 - x,
+        height: origHeight,
+        hasLeftSeam,
+        hasRightSeam,
+        hasTopSeam: false,
+        hasBottomSeam: false,
+      });
+    }
+  } else if (origHeight > origWidth * 1.15) {
+    const slices: Array<[number, number, boolean, boolean]> = [
+      [0, 0.6, false, true],
+      [0.4, 1.0, true, false],
+    ];
+    for (const [s, e, hasTopSeam, hasBottomSeam] of slices) {
+      const y = Math.round(origHeight * s);
+      const y2 = Math.round(origHeight * e);
+      crops.push({
+        x: 0,
+        y,
+        width: origWidth,
+        height: y2 - y,
+        hasLeftSeam: false,
+        hasRightSeam: false,
+        hasTopSeam,
+        hasBottomSeam,
+      });
+    }
+  }
+
+  return crops;
+}
+
+/**
+ * Drop partial detections touching an internal crop cut seam; the overlapping
+ * neighboring crop captures those tiles completely away from the seam.
+ */
+export function filterSeamBoxes(
+  boxes: DetectionBox[],
+  crop: CropRegion
+): DetectionBox[] {
+  const margin = Math.max(4, Math.min(crop.width, crop.height) * 0.015);
+  return boxes.filter((b) => {
+    if (crop.hasLeftSeam && b.x1 <= margin) return false;
+    if (crop.hasRightSeam && b.x2 >= crop.width - margin) return false;
+    if (crop.hasTopSeam && b.y1 <= margin) return false;
+    if (crop.hasBottomSeam && b.y2 >= crop.height - margin) return false;
+    return true;
+  });
+}
+
+export function mergeTileDetections(
+  detections: DetectionBox[],
+  iouThreshold = 0.45
+): DetectionBox[] {
+  const sortedByConf = [...detections].sort((a, b) => b.confidence - a.confidence);
+  const kept: DetectionBox[] = [];
+  for (const cand of sortedByConf) {
+    const overlaps = kept.some((k) => {
+      const m = boxMetrics(cand, k);
+      return m.iou >= iouThreshold || m.containment >= 0.75;
+    });
+    if (!overlaps) {
+      kept.push(cand);
+    }
+  }
+
+  // Sort top-to-bottom rows then left-to-right so melds/hands read naturally
+  kept.sort((a, b) => {
+    const cyA = (a.y1 + a.y2) / 2;
+    const cyB = (b.y1 + b.y2) / 2;
+    const avgH = (a.y2 - a.y1 + (b.y2 - b.y1)) / 2;
+    if (Math.abs(cyA - cyB) > avgH * 0.6) {
+      return cyA - cyB;
+    }
+    return (a.x1 + a.x2) / 2 - (b.x1 + b.x2) / 2;
+  });
+
+  return kept;
 }
 
 export interface PostprocessOptions {
@@ -122,7 +269,7 @@ export function postprocessYoloOutput(
   meta: LetterboxMeta,
   options: PostprocessOptions = {}
 ): DetectionBox[] {
-  const confThreshold = options.confThreshold ?? 0.35;
+  const confThreshold = options.confThreshold ?? 0.28;
   const iouThreshold = options.iouThreshold ?? 0.45;
 
   if (dims.length !== 3 || dims[0] !== 1) {
@@ -184,25 +331,5 @@ export function postprocessYoloOutput(
     rawBoxes.push({ x1, y1, x2, y2, confidence: bestScore, rawLabel, tile });
   }
 
-  // Class-agnostic NMS avoids duplicate overlapping boxes on the same physical tile
-  rawBoxes.sort((a, b) => b.confidence - a.confidence);
-  const kept: DetectionBox[] = [];
-  for (const cand of rawBoxes) {
-    if (kept.every((k) => iou(cand, k) < iouThreshold)) {
-      kept.push(cand);
-    }
-  }
-
-  // Sort top-to-bottom rows then left-to-right so melds/hands read naturally
-  kept.sort((a, b) => {
-    const cyA = (a.y1 + a.y2) / 2;
-    const cyB = (b.y1 + b.y2) / 2;
-    const avgH = (a.y2 - a.y1 + (b.y2 - b.y1)) / 2;
-    if (Math.abs(cyA - cyB) > avgH * 0.6) {
-      return cyA - cyB;
-    }
-    return (a.x1 + a.x2) / 2 - (b.x1 + b.x2) / 2;
-  });
-
-  return kept;
+  return mergeTileDetections(rawBoxes, iouThreshold);
 }

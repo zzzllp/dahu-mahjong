@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dahu-mahjong-v4';
+const CACHE_NAME = 'dahu-mahjong-v5';
 const CORE_ASSETS = ['./manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {

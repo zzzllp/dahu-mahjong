@@ -7,7 +7,7 @@ from ultralytics import YOLO
 
 WEIGHTS_URL = (
     "https://raw.githubusercontent.com/nikmomo/Mahjong-YOLO/main/"
-    "trained_models_v2/yolo11n_best.pt"
+    "trained_models_v2/yolo11s_best.pt"
 )
 
 
@@ -15,7 +15,7 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     models_dir = root / "public" / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
-    pt_path = models_dir / "yolo11n_best.pt"
+    pt_path = models_dir / "yolo11s_best.pt"
     onnx_target = models_dir / "mahjong-yolo.onnx"
     labels_target = models_dir / "labels.json"
 

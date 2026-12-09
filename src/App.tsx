@@ -46,7 +46,7 @@ function loadSettings(): PersistedSettings {
       return {
         options: { ...DEFAULT_RULE_OPTIONS, ...(parsed.options ?? {}) },
         schema: parsed.schema ?? 'nikmomo_34_lex',
-        confThreshold: parsed.confThreshold ?? 0.35,
+        confThreshold: parsed.confThreshold ?? 0.28,
         apiConfig: {
           endpoint: parsed.apiConfig?.endpoint ?? '',
           apiKey: parsed.apiConfig?.apiKey ?? '',
@@ -60,7 +60,7 @@ function loadSettings(): PersistedSettings {
   return {
     options: { ...DEFAULT_RULE_OPTIONS },
     schema: 'nikmomo_34_lex',
-    confThreshold: 0.35,
+    confThreshold: 0.28,
     apiConfig: { endpoint: '', apiKey: '', model: '' },
   };
 }

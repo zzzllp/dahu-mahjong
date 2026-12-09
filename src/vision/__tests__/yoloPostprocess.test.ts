@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildOverlapCrops,
   computeLetterboxMeta,
+  filterSeamBoxes,
   mapRawLabelToTile,
+  mergeTileDetections,
   postprocessYoloOutput,
 } from '../yoloPostprocess';
 
@@ -59,5 +62,39 @@ describe('YOLO ONNX 后处理与日麻字牌映射', () => {
       customLabels,
     });
     expect(boxes.map((b) => b.tile)).toEqual(['C']);
+  });
+
+  it('重叠分块切分：超宽横图生成全图+3重叠块，切口边缘半张框过滤且同牌去重合并', () => {
+    const wideCrops = buildOverlapCrops(2400, 1000);
+    expect(wideCrops.length).toBe(4);
+    expect(wideCrops[1].hasLeftSeam).toBe(false);
+    expect(wideCrops[1].hasRightSeam).toBe(true);
+    expect(wideCrops[2].hasLeftSeam).toBe(true);
+    expect(wideCrops[2].hasRightSeam).toBe(true);
+
+    const stdCrops = buildOverlapCrops(1600, 1000);
+    expect(stdCrops.length).toBe(3);
+
+    const cropRightSeam = wideCrops[1];
+    const filtered = filterSeamBoxes(
+      [
+        // Cut right on the internal right seam -> must drop
+        { x1: 990, y1: 100, x2: cropRightSeam.width - 2, y2: 300, confidence: 0.95, rawLabel: '1m', tile: '1m' },
+        // Safely inside -> keep
+        { x1: 400, y1: 100, x2: 480, y2: 300, confidence: 0.85, rawLabel: '2m', tile: '2m' },
+      ],
+      cropRightSeam
+    );
+    expect(filtered.map((b) => b.tile)).toEqual(['2m']);
+
+    // Duplicate detection from full image vs high-res crop (including nested box) merges to 1
+    const merged = mergeTileDetections([
+      { x1: 100, y1: 100, x2: 180, y2: 240, confidence: 0.72, rawLabel: '3m', tile: '3m' },
+      { x1: 104, y1: 105, x2: 176, y2: 235, confidence: 0.91, rawLabel: '3m', tile: '3m' },
+      { x1: 210, y1: 100, x2: 290, y2: 240, confidence: 0.88, rawLabel: '4m', tile: '4m' },
+    ]);
+    expect(merged.length).toBe(2);
+    expect(merged.map((b) => b.tile)).toEqual(['3m', '4m']);
+    expect(merged[0].confidence).toBeCloseTo(0.91);
   });
 });

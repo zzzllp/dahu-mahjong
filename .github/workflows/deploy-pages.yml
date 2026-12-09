@@ -34,7 +34,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: public/models
-          key: mahjong-onnx-yolo11n-v1
+          key: mahjong-onnx-yolo11s-v1
       - name: Export Mahjong YOLO ONNX model
         if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
@@ -42,7 +42,7 @@ jobs:
           pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir ultralytics onnx opencv-python-headless
           python scripts/export_onnx.py
-          rm -f public/models/yolo11n_best.pt
+          rm -f public/models/yolo11s_best.pt
       - name: Verify ONNX model files
         run: ls -lh public/models/mahjong-yolo.onnx public/models/labels.json
       - name: Install dependencies

@@ -195,7 +195,7 @@ export function PhotoScanModal({
         {status === 'running' ? (
           <div className="status-banner">
             {engine === 'onnx'
-              ? '正在用手机本地算力识牌（首次需加载约 10~15MB 模型与引擎，之后可离线秒开）…'
+              ? '正在用手机本地高清分块识牌（首次需加载 yolo11s 模型与引擎，之后可离线秒开）…'
               : '正在调用云端视觉接口识牌，请稍候…'}
           </div>
         ) : null}
