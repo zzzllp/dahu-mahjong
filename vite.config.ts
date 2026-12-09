@@ -44,7 +44,11 @@ function copyOrtWasmPlugin(): Plugin {
   return {
     name: 'copy-ort-wasm',
     configResolved(config) {
-      outDir = path.resolve(config.root, config.build.outDir);
+      if (config.command === 'build' && !config.build.outDir.includes('dummy-non-existing')) {
+        outDir = path.resolve(config.root, config.build.outDir);
+      } else {
+        outDir = '';
+      }
     },
     configureServer(server) {
       server.middlewares.use(serveOrtMiddleware);
@@ -53,6 +57,7 @@ function copyOrtWasmPlugin(): Plugin {
       server.middlewares.use(serveOrtMiddleware);
     },
     closeBundle() {
+      if (!outDir) return;
       const targetDir = path.join(outDir, 'ort');
       fs.mkdirSync(targetDir, { recursive: true });
       for (const fileName of ORT_WASM_FILES) {
