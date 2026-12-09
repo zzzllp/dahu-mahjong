@@ -1,0 +1,168 @@
+import {
+  computeLetterboxMeta,
+  postprocessYoloOutput,
+  type DetectionBox,
+  type LabelSchema,
+} from './yoloPostprocess';
+
+export const DEFAULT_ONNX_MODEL_URL = './models/mahjong-yolo.onnx';
+
+type OrtModule = typeof import('onnxruntime-web');
+
+let cachedOrt: OrtModule | null = null;
+let cachedSessionKey: string | null = null;
+let cachedSession: import('onnxruntime-web').InferenceSession | null = null;
+
+async function getOrt(): Promise<OrtModule> {
+  if (!cachedOrt) {
+    cachedOrt = await import('onnxruntime-web');
+    // Force single-threaded WASM so mobile browsers without COOP/COEP headers still run cleanly
+    cachedOrt.env.wasm.numThreads = 1;
+    cachedOrt.env.wasm.proxy = false;
+  }
+  return cachedOrt;
+}
+
+export async function checkDefaultModelAvailable(
+  modelUrl = DEFAULT_ONNX_MODEL_URL
+): Promise<boolean> {
+  try {
+    const res = await fetch(modelUrl, { method: 'HEAD' });
+    const len = Number(res.headers.get('content-length') ?? '0');
+    const ctype = res.headers.get('content-type') ?? '';
+    // Avoid mistaking SPA HTML fallback for a valid .onnx binary
+    return res.ok && !ctype.includes('text/html') && (len === 0 || len > 100_000);
+  } catch {
+    return false;
+  }
+}
+
+async function getSession(
+  modelSource: string | ArrayBuffer,
+  cacheKey: string
+): Promise<import('onnxruntime-web').InferenceSession> {
+  if (cachedSession && cachedSessionKey === cacheKey) {
+    return cachedSession;
+  }
+  const ort = await getOrt();
+  const buffer =
+    typeof modelSource === 'string'
+      ? await (async () => {
+          const res = await fetch(modelSource);
+          if (!res.ok) {
+            throw new Error(`本地模型加载失败（HTTP ${res.status}），请先放置或选择 .onnx 模型文件`);
+          }
+          const ctype = res.headers.get('content-type') ?? '';
+          if (ctype.includes('text/html')) {
+            throw new Error('未找到 /models/mahjong-yolo.onnx 模型文件，请先导入本地 .onnx 或切换云端视觉接口');
+          }
+          return res.arrayBuffer();
+        })()
+      : modelSource;
+
+  cachedSession = await ort.InferenceSession.create(buffer, {
+    executionProviders: ['wasm'],
+  });
+  cachedSessionKey = cacheKey;
+  return cachedSession;
+}
+
+function loadImageElement(file: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('无法读取拍摄的图片'));
+    };
+    img.src = url;
+  });
+}
+
+function preprocessToTensorData(
+  img: HTMLImageElement,
+  inputSize = 640
+): { tensorData: Float32Array; origWidth: number; origHeight: number } {
+  const origWidth = img.naturalWidth || img.width;
+  const origHeight = img.naturalHeight || img.height;
+  const meta = computeLetterboxMeta(origWidth, origHeight, inputSize);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = inputSize;
+  canvas.height = inputSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('浏览器不支持 Canvas 2D');
+
+  ctx.fillStyle = '#727272';
+  ctx.fillRect(0, 0, inputSize, inputSize);
+  const drawW = origWidth * meta.scale;
+  const drawH = origHeight * meta.scale;
+  ctx.drawImage(img, meta.padX, meta.padY, drawW, drawH);
+
+  const { data } = ctx.getImageData(0, 0, inputSize, inputSize);
+  const planeSize = inputSize * inputSize;
+  const floatData = new Float32Array(3 * planeSize);
+  for (let i = 0; i < planeSize; i++) {
+    const p = i * 4;
+    floatData[i] = data[p] / 255;
+    floatData[planeSize + i] = data[p + 1] / 255;
+    floatData[planeSize * 2 + i] = data[p + 2] / 255;
+  }
+
+  return { tensorData: floatData, origWidth, origHeight };
+}
+
+export interface OnnxRecognizeOptions {
+  modelSource?: string | ArrayBuffer;
+  modelCacheKey?: string;
+  confThreshold?: number;
+  iouThreshold?: number;
+  schema?: LabelSchema;
+}
+
+export async function recognizeWithOnnx(
+  imageBlob: Blob,
+  options: OnnxRecognizeOptions = {}
+): Promise<{
+  boxes: DetectionBox[];
+  imageWidth: number;
+  imageHeight: number;
+  elapsedMs: number;
+}> {
+  const t0 = performance.now();
+  const ort = await getOrt();
+  const session = await getSession(
+    options.modelSource ?? DEFAULT_ONNX_MODEL_URL,
+    options.modelCacheKey ?? DEFAULT_ONNX_MODEL_URL
+  );
+
+  const img = await loadImageElement(imageBlob);
+  const inputSize = 640;
+  const { tensorData, origWidth, origHeight } = preprocessToTensorData(img, inputSize);
+  const inputName = session.inputNames[0] ?? 'images';
+  const tensor = new ort.Tensor('float32', tensorData, [1, 3, inputSize, inputSize]);
+
+  const outputs = await session.run({ [inputName]: tensor });
+  const outputName = session.outputNames[0];
+  const outputTensor = outputs[outputName];
+  const rawData = outputTensor.data as Float32Array;
+  const dims = outputTensor.dims as number[];
+
+  const meta = computeLetterboxMeta(origWidth, origHeight, inputSize);
+  const boxes = postprocessYoloOutput(rawData, dims, meta, {
+    confThreshold: options.confThreshold,
+    iouThreshold: options.iouThreshold,
+    schema: options.schema,
+  });
+
+  return {
+    boxes,
+    imageWidth: origWidth,
+    imageHeight: origHeight,
+    elapsedMs: Math.round(performance.now() - t0),
+  };
+}

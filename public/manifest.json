@@ -1,0 +1,18 @@
+{
+  "name": "大胡研习算番器",
+  "short_name": "大胡算番",
+  "description": "2026-12-09 版大胡研习标准规则：手机拍照识牌 + 29 种番型算番算分",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#091e15",
+  "theme_color": "#0d291e",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

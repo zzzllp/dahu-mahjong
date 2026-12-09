@@ -1,0 +1,27 @@
+# Media & 3D binary exports
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.3mf
+*.stl
+*.step
+
+# Local databases & caches
+*.db
+*.sqlite
+*.sqlite3
+__pycache__/
+.venv/
+node_modules/
+dist/
+build/
+.vite/
+*.pt
+
+# Secrets & credentials
+.env
+.env.*
+*key*
+*secret*
+*token*
